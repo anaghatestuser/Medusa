@@ -1,4 +1,9 @@
 import { z } from "@medusajs/framework/zod"
+import {
+  FulfillmentStatus,
+  isString,
+  PaymentStatus,
+} from "@medusajs/framework/utils"
 import { AddressPayload } from "../../utils/common-validators"
 import {
   createFindParams,
@@ -6,7 +11,9 @@ import {
   createSelectParams,
   WithAdditionalData,
 } from "../../utils/validators"
-import { isString } from "@medusajs/framework/utils"
+
+const paymentStatusEnum = z.nativeEnum(PaymentStatus)
+const fulfillmentStatusEnum = z.nativeEnum(FulfillmentStatus)
 
 export const AdminGetOrdersOrderParams = createSelectParams().merge(
   z.object({
@@ -56,6 +63,12 @@ const AdminGetOrdersParamsBase = createFindParams({
       .optional(),
     status: z
       .union([z.string(), z.array(z.string()), createOperatorMap()])
+      .optional(),
+    payment_status: z
+      .union([paymentStatusEnum, z.array(paymentStatusEnum)])
+      .optional(),
+    fulfillment_status: z
+      .union([fulfillmentStatusEnum, z.array(fulfillmentStatusEnum)])
       .optional(),
     name: z.union([z.string(), z.array(z.string())]).optional(),
     sales_channel_id: z.array(z.string()).optional(),
