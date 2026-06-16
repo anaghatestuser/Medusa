@@ -22,22 +22,42 @@ export const SettingsLayout = () => {
 
 const useSettingRoutes = (): INavItem[] => {
   const isTranslationsEnabled = useFeatureFlag("translation")
+  const isRbacEnabled = useFeatureFlag("rbac")
   const { hasPermission } = usePermissions()
   const { t } = useTranslation()
 
-  const canReadRoles = hasPermission("rbac_role:read")
-  const canReadPolicies = hasPermission("rbac_policy:read")
+  const canReadRoles = isRbacEnabled && hasPermission("rbac_role:read")
+  const canReadPolicies = isRbacEnabled && hasPermission("rbac_policy:read")
+  const canReadProductTags = hasPermission("product_tag:read")
+  const canReadProductTypes = hasPermission("product_type:read")
+  const canReadRegions = hasPermission("region:read")
+  const canReadReturnReasons = hasPermission("return_reason:read")
+  const canReadRefundReasons = hasPermission("refund_reason:read")
+  const canReadSalesChannels = hasPermission("sales_channel:read")
+  const canReadTaxRegions = hasPermission("tax_region:read")
+  const canReadStockLocations = hasPermission("stock_location:read")
+  const canReadStore = hasPermission("store:read")
+  const canReadUsers = hasPermission("user:read")
+  const canReadTranslations = hasPermission("translation:read")
 
   return useMemo(
     () => [
-      {
-        label: t("store.domain"),
-        to: "/settings/store",
-      },
-      {
-        label: t("users.domain"),
-        to: "/settings/users",
-      },
+      ...(canReadStore
+        ? [
+            {
+              label: t("store.domain"),
+              to: "/settings/store",
+            },
+          ]
+        : []),
+      ...(canReadUsers
+        ? [
+            {
+              label: t("users.domain"),
+              to: "/settings/users",
+            },
+          ]
+        : []),
       ...(canReadRoles
         ? [
             {
@@ -54,39 +74,71 @@ const useSettingRoutes = (): INavItem[] => {
             },
           ]
         : []),
-      {
-        label: t("regions.domain"),
-        to: "/settings/regions",
-      },
-      {
-        label: t("taxRegions.domain"),
-        to: "/settings/tax-regions",
-      },
-      {
-        label: t("returnReasons.domain"),
-        to: "/settings/return-reasons",
-      },
-      {
-        label: t("refundReasons.domain"),
-        to: "/settings/refund-reasons",
-      },
-      {
-        label: t("salesChannels.domain"),
-        to: "/settings/sales-channels",
-      },
-      {
-        label: t("productTypes.domain"),
-        to: "/settings/product-types",
-      },
-      {
-        label: t("productTags.domain"),
-        to: "/settings/product-tags",
-      },
-      {
-        label: t("stockLocations.domain"),
-        to: "/settings/locations",
-      },
-      ...(isTranslationsEnabled
+      ...(canReadRegions
+        ? [
+            {
+              label: t("regions.domain"),
+              to: "/settings/regions",
+            },
+          ]
+        : []),
+      ...(canReadTaxRegions
+        ? [
+            {
+              label: t("taxRegions.domain"),
+              to: "/settings/tax-regions",
+            },
+          ]
+        : []),
+      ...(canReadReturnReasons
+        ? [
+            {
+              label: t("returnReasons.domain"),
+              to: "/settings/return-reasons",
+            },
+          ]
+        : []),
+      ...(canReadRefundReasons
+        ? [
+            {
+              label: t("refundReasons.domain"),
+              to: "/settings/refund-reasons",
+            },
+          ]
+        : []),
+      ...(canReadSalesChannels
+        ? [
+            {
+              label: t("salesChannels.domain"),
+              to: "/settings/sales-channels",
+            },
+          ]
+        : []),
+      ...(canReadProductTypes
+        ? [
+            {
+              label: t("productTypes.domain"),
+              to: "/settings/product-types",
+            },
+          ]
+        : []),
+      ...(canReadProductTags
+        ? [
+            {
+              label: t("productTags.domain"),
+              to: "/settings/product-tags",
+            },
+          ]
+        : []),
+      ...(canReadStockLocations
+        ? [
+            {
+              label: t("stockLocations.domain"),
+              to: "/settings/locations",
+            },
+          ]
+        : []),
+      ...(isTranslationsEnabled && canReadTranslations
         ? [
             {
               label: t("translations.domain"),
@@ -95,29 +147,57 @@ const useSettingRoutes = (): INavItem[] => {
           ]
         : []),
     ],
-    [t, isTranslationsEnabled, canReadRoles, canReadPolicies]
+    [
+      t,
+      isTranslationsEnabled,
+      canReadTranslations,
+      canReadRoles,
+      canReadPolicies,
+      canReadProductTags,
+      canReadProductTypes,
+      canReadRegions,
+      canReadReturnReasons,
+      canReadRefundReasons,
+      canReadSalesChannels,
+      canReadTaxRegions,
+      canReadStockLocations,
+      canReadStore,
+      canReadUsers,
+    ]
   )
 }
 
 const useDeveloperRoutes = (): INavItem[] => {
   const { t } = useTranslation()
+  const { hasPermission } = usePermissions()
+
+  const canReadApiKeys = hasPermission("api_key:read")
+  const canReadWorkflows = hasPermission("workflow_execution:read")
 
   return useMemo(
     () => [
-      {
-        label: t("apiKeyManagement.domain.publishable"),
-        to: "/settings/publishable-api-keys",
-      },
-      {
-        label: t("apiKeyManagement.domain.secret"),
-        to: "/settings/secret-api-keys",
-      },
-      {
-        label: t("workflowExecutions.domain"),
-        to: "/settings/workflows",
-      },
+      ...(canReadApiKeys
+        ? [
+            {
+              label: t("apiKeyManagement.domain.publishable"),
+              to: "/settings/publishable-api-keys",
+            },
+            {
+              label: t("apiKeyManagement.domain.secret"),
+              to: "/settings/secret-api-keys",
+            },
+          ]
+        : []),
+      ...(canReadWorkflows
+        ? [
+            {
+              label: t("workflowExecutions.domain"),
+              to: "/settings/workflows",
+            },
+          ]
+        : []),
     ],
-    [t]
+    [t, canReadApiKeys, canReadWorkflows]
   )
 }
 
@@ -167,20 +247,28 @@ const SettingsSidebar = () => {
       </div>
       <div className="flex flex-1 flex-col">
         <div className="flex flex-1 flex-col overflow-y-auto">
-          <RadixCollapsibleSection
-            label={t("app.nav.settings.general")}
-            items={routes}
-          />
-          <div className="flex items-center justify-center px-3">
-            <Divider variant="dashed" />
-          </div>
-          <RadixCollapsibleSection
-            label={t("app.nav.settings.developer")}
-            items={developerRoutes}
-          />
-          <div className="flex items-center justify-center px-3">
-            <Divider variant="dashed" />
-          </div>
+          {routes.length > 0 && (
+            <Fragment>
+              <RadixCollapsibleSection
+                label={t("app.nav.settings.general")}
+                items={routes}
+              />
+              <div className="flex items-center justify-center px-3">
+                <Divider variant="dashed" />
+              </div>
+            </Fragment>
+          )}
+          {developerRoutes.length > 0 && (
+            <Fragment>
+              <RadixCollapsibleSection
+                label={t("app.nav.settings.developer")}
+                items={developerRoutes}
+              />
+              <div className="flex items-center justify-center px-3">
+                <Divider variant="dashed" />
+              </div>
+            </Fragment>
+          )}
           <RadixCollapsibleSection
             label={t("app.nav.settings.myAccount")}
             items={myAccountRoutes}
