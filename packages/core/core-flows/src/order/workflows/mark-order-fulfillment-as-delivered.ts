@@ -123,7 +123,7 @@ export const orderFulfillmentDeliverablilityValidationStep = createStep(
   }
 )
 
-function prepareRegisterDeliveryData({
+export function prepareRegisterDeliveryData({
   fulfillment,
   order,
 }: {
@@ -169,7 +169,20 @@ function prepareRegisterDeliveryData({
         const iitem = iitems.find(
           (i) => i.inventory.id === fitem.inventory_item_id
         )
-        if (iitem) quantity = MathBN.div(quantity, iitem.required_quantity)
+        if (iitem) {
+          quantity = MathBN.div(quantity, iitem.required_quantity)
+        } else {
+          // The inventory item backing this fulfillment item is no longer
+          // linked to the variant - the kit changed after the fulfillment was
+          // created - so we can't derive the per-line divisor from the current
+          // kit. Fall back to the line item's outstanding (undelivered)
+          // quantity instead of the raw fulfillment-item quantity, which would
+          // otherwise exceed what was fulfilled and block delivery.
+          quantity = MathBN.sub(
+            orderItem.detail.fulfilled_quantity,
+            orderItem.detail.delivered_quantity
+          )
+        }
       }
 
       return {
@@ -250,6 +263,8 @@ export const markOrderFulfillmentAsDeliveredWorkflow = createWorkflow(
         "fulfillments.items.inventory_item_id",
         "items.id",
         "items.quantity",
+        "items.detail.fulfilled_quantity",
+        "items.detail.delivered_quantity",
         "items.variant.manage_inventory",
         "items.variant.inventory_items.inventory.id",
         "items.variant.inventory_items.required_quantity",
