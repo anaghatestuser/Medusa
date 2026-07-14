@@ -176,7 +176,19 @@ export async function applyChangesToOrder(
           shippingMethodsToUpsert.push(sm)
         }
 
-        shippingMethod_.adjustments?.forEach((adjustment) => {
+        // An existing shipping method keeps an adjustment row per order
+        // version, so its `adjustments` relation carries one entry per past
+        // version. Only carry the current version's adjustments forward,
+        // otherwise we'd create duplicate (version, shipping_method_id) rows
+        // for the new version and hit the unique constraint. A newly added
+        // method's adjustments aren't persisted yet, so take them as-is.
+        const adjustmentsToCarry = isNewShippingMethod
+          ? shippingMethod_.adjustments
+          : shippingMethod_.adjustments?.filter(
+              (adjustment) => adjustment.version === order.version
+            )
+
+        adjustmentsToCarry?.forEach((adjustment) => {
           shippingMethodAdjustmentsToCreate.push({
             shipping_method_id: associatedMethodId,
             version,
