@@ -24,6 +24,7 @@ import {
   getFieldFilterRules,
   getFieldOrdering,
   getNonFilterableFields,
+  getNonSortableFields,
 } from "./entity-overrides"
 import {
   buildFilterConfig,
@@ -105,6 +106,7 @@ export function generateEntityColumns(
   const fieldOrdering = getFieldOrdering(entity.name, override)
   const additionalTypes = getAdditionalTypes(entity.name, override)
   const nonFilterableFields = getNonFilterableFields(entity.name, override)
+  const nonSortableFields = getNonSortableFields(entity.name, override)
 
   const schemaTypeMap = entityDiscovery.getSchemaTypeMap()
   const columns: ViewConfigurationColumn[] = []
@@ -121,7 +123,9 @@ export function generateEntityColumns(
     defaultVisibleFields,
     fieldOrdering,
     nonFilterableFields,
-    propertyLabels
+    propertyLabels,
+    "",
+    nonSortableFields
   )
 
   // Process additional types (e.g., OrderDetail for Order)
@@ -138,7 +142,9 @@ export function generateEntityColumns(
         defaultVisibleFields,
         fieldOrdering,
         nonFilterableFields,
-        propertyLabels
+        propertyLabels,
+        "",
+        nonSortableFields
       )
     }
   }
@@ -205,7 +211,8 @@ function processEntityType(
   fieldOrdering: Record<string, number>,
   nonFilterableFields: string[],
   propertyLabels?: Map<string, PropertyLabel>,
-  parentPath: string = ""
+  parentPath: string = "",
+  nonSortableFields: string[] = []
 ): void {
   const type = schemaTypeMap[typeName] as GraphQLObjectType | undefined
   if (!type || !type.getFields) {
@@ -262,7 +269,7 @@ function processEntityType(
         name: label?.label || formatFieldName(fieldName),
         description: label?.description || undefined,
         field: fullPath,
-        sortable: !parentPath, // Only top-level fields are sortable
+        sortable: !parentPath && !nonSortableFields.includes(fullPath),
         hideable: true,
         default_visible: defaultVisibleFields.includes(fullPath),
         data_type: dataType,
