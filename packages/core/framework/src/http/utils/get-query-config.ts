@@ -45,6 +45,7 @@ export async function prepareListQuery<T extends RequestQueryFields, TEntity>(
 ) {
   let {
     allowed = [],
+    forbiddenOrderBy = [],
     restricted = [],
     defaults = [],
     defaultLimit = 50,
@@ -116,7 +117,10 @@ export async function prepareListQuery<T extends RequestQueryFields, TEntity>(
       orderBy = { [order]: "ASC" }
     }
 
-    if (allowed.length && !allowed.includes(orderField)) {
+    if (
+      forbiddenOrderBy.includes(orderField) ||
+      (allowed.length && !allowed.includes(orderField))
+    ) {
       throw new MedusaError(
         MedusaError.Types.INVALID_DATA,
         `Order field ${orderField} is not valid`
