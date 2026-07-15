@@ -2298,6 +2298,45 @@ medusaIntegrationTestRunner({
             )
           })
 
+          it("should include shipping_total, tax_total, and subtotal in order summary totals", async () => {
+            const paymentCollection = (
+              await api.post(
+                `/store/payment-collections`,
+                { cart_id: cart.id },
+                storeHeaders
+              )
+            ).data.payment_collection
+
+            await api.post(
+              `/store/payment-collections/${paymentCollection.id}/payment-sessions`,
+              { provider_id: "pp_system_default" },
+              storeHeaders
+            )
+
+            const response = await api.post(
+              `/store/carts/${cart.id}/complete`,
+              {},
+              storeHeaders
+            )
+
+            expect(response.status).toEqual(200)
+
+            const order = response.data.order
+
+            expect(order.shipping_total).toBeGreaterThan(0)
+            expect(order.summary).toEqual(
+              expect.objectContaining({
+                shipping_total: order.shipping_total,
+                original_shipping_total: order.original_shipping_total,
+                tax_total: order.tax_total,
+                original_tax_total: order.original_tax_total,
+                subtotal: order.subtotal,
+                current_order_total: order.total,
+                paid_total: expect.any(Number),
+              })
+            )
+          })
+
           it("should successfully complete cart with pre existing captured payment session", async () => {
             const paymentModule = appContainer.resolve(Modules.PAYMENT)
 
