@@ -94,6 +94,10 @@ moduleIntegrationTestRunner<ICurrencyModuleService>({
                 name: "Canadian Dollar",
               }),
               expect.objectContaining({
+                code: "htg",
+                name: "Haitian Gourde",
+              }),
+              expect.objectContaining({
                 code: "gmd",
                 name: "Gambian Dalasi",
                 decimal_digits: 2,
