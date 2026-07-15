@@ -380,6 +380,10 @@ export const filesMap = [
     "pathname": "/commerce-modules/order/transactions"
   },
   {
+    "filePath": "/www/apps/resources/app/commerce-modules/order/transfer-to-guest/page.mdx",
+    "pathname": "/commerce-modules/order/transfer-to-guest"
+  },
+  {
     "filePath": "/www/apps/resources/app/commerce-modules/order/workflows/page.mdx",
     "pathname": "/commerce-modules/order/workflows"
   },
@@ -1254,6 +1258,10 @@ export const filesMap = [
   {
     "filePath": "/www/apps/resources/app/lint/rules/no-try-catch-in-workflow/page.mdx",
     "pathname": "/lint/rules/no-try-catch-in-workflow"
+  },
+  {
+    "filePath": "/www/apps/resources/app/lint/rules/no-wildcard-with-specific-fields/page.mdx",
+    "pathname": "/lint/rules/no-wildcard-with-specific-fields"
   },
   {
     "filePath": "/www/apps/resources/app/lint/rules/no-workflow-call-without-container/page.mdx",
