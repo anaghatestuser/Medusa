@@ -1,6 +1,7 @@
 import { FieldFilterRules } from "./filter-rules"
 import { ComputedColumnDefinition } from "./computed-columns"
 import { RenderMode } from "./render-mode-mapper"
+import { deduplicate } from "@medusajs/framework/utils"
 
 /**
  * Override configuration for an entity.
@@ -40,6 +41,14 @@ export interface EntityOverride {
    * relationship scalars (e.g. `collection.title`).
    */
   fieldRenderModes?: Record<string, RenderMode>
+
+  /**
+   * Per-column renderer configuration (field path -> metadata). Attached to the
+   * column's top-level `metadata`. Useful to drive generic renderers without hardcoding
+   * them (e.g. a `status` field's value->variant map, or the field path a renderer should
+   * read). Supports dotted paths, matching `fieldRenderModes` / `fieldOrdering`.
+   */
+  fieldMetadata?: Record<string, Record<string, any>>
 
   /**
    * Additional GraphQL types to include fields from.
@@ -90,7 +99,7 @@ export const BUILTIN_ENTITY_OVERRIDES: Record<string, EntityOverride> = {
       "fulfillment_status",
       "total",
       "customer_display",
-      "country",
+      "order_shipping_country_display",
       "sales_channel.name",
     ],
     fieldOrdering: {
@@ -99,12 +108,16 @@ export const BUILTIN_ENTITY_OVERRIDES: Record<string, EntityOverride> = {
       created_at: 200,
       customer_display: 300,
       "sales_channel.name": 400,
-      fulfillment_status: 500,
-      payment_status: 600,
+      payment_status: 500,
+      fulfillment_status: 600,
       total: 700,
-      country: 800,
+      order_shipping_country_display: 800,
     },
     nonFilterableFields: ["payment_status", "fulfillment_status"],
+    fieldMetadata: {
+      payment_status: { resolver: "order_payment_status" },
+      fulfillment_status: { resolver: "order_fulfillment_status" },
+    },
   },
   Product: {
     excludeSuffixes: ["_link"],
@@ -124,6 +137,9 @@ export const BUILTIN_ENTITY_OVERRIDES: Record<string, EntityOverride> = {
       variants_count: 400,
       status: 500,
     },
+    fieldMetadata: {
+      status: { resolver: "product_status" },
+    },
   },
   Customer: {
     excludeSuffixes: ["_link"],
@@ -131,12 +147,101 @@ export const BUILTIN_ENTITY_OVERRIDES: Record<string, EntityOverride> = {
     excludeFields: [],
     defaultVisibleFields: [
       "email",
-      "first_name",
-      "last_name",
+      "customer_name",
+      "has_account",
+      "created_at",
+    ],
+    fieldOrdering: {
+      email: 100,
+      customer_name: 200,
+      has_account: 300,
+      created_at: 400,
+    },
+  },
+  CustomerGroup: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: [
+      "name",
+      "customers_count",
       "created_at",
       "updated_at",
     ],
-    fieldOrdering: {},
+    fieldOrdering: {
+      name: 100,
+      customers_count: 200,
+      created_at: 300,
+      updated_at: 400,
+    },
+  },
+  PriceList: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: ["title", "status", "price_overrides"],
+    fieldOrdering: {
+      title: 100,
+      status: 200,
+      price_overrides: 300,
+    },
+    fieldMetadata: {
+      status: { resolver: "price_list_status" },
+    },
+  },
+  ProductCollection: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: ["title", "handle", "products_count"],
+    fieldOrdering: {
+      title: 100,
+      handle: 200,
+      products_count: 300,
+    },
+    fieldRenderModes: {
+      handle: "handle",
+    },
+  },
+  ProductOption: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: ["title", "values_count", "is_exclusive"],
+    fieldOrdering: {
+      title: 100,
+      values_count: 200,
+      is_exclusive: 300,
+    },
+    fieldRenderModes: {
+      is_exclusive: "product_option_exclusivity",
+    },
+  },
+  ProductOptionValue: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: ["value"],
+    fieldOrdering: {
+      value: 100,
+    },
+  },
+  InventoryItem: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: [
+      "title",
+      "sku",
+      "reserved_quantity",
+      "stocked_quantity",
+    ],
+    fieldOrdering: {
+      title: 100,
+      sku: 200,
+      reserved_quantity: 300,
+      stocked_quantity: 400,
+    },
   },
   User: {
     excludeSuffixes: ["_link"],
@@ -149,14 +254,58 @@ export const BUILTIN_ENTITY_OVERRIDES: Record<string, EntityOverride> = {
       "created_at",
       "updated_at",
     ],
-    fieldOrdering: {},
+    fieldOrdering: {
+      email: 100,
+      first_name: 200,
+      last_name: 300,
+      created_at: 400,
+      updated_at: 500,
+    },
   },
   Region: {
     excludeSuffixes: ["_link"],
     excludePrefixes: ["raw_"],
     excludeFields: [],
-    defaultVisibleFields: ["name", "currency_code", "created_at", "updated_at"],
-    fieldOrdering: {},
+    defaultVisibleFields: [
+      "name",
+      "region_country_display",
+      "payment_providers_display",
+    ],
+    fieldOrdering: {
+      name: 100,
+      region_country_display: 200,
+      payment_providers_display: 300,
+    },
+  },
+  Promotion: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: ["code", "method", "status_display"],
+    fieldOrdering: {
+      code: 100,
+      method: 200,
+      status_display: 300,
+    },
+  },
+  Campaign: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: [
+      "name",
+      "description",
+      "campaign_identifier",
+      "starts_at",
+      "ends_at",
+    ],
+    fieldOrdering: {
+      name: 100,
+      description: 200,
+      campaign_identifier: 300,
+      starts_at: 400,
+      ends_at: 500,
+    },
   },
   SalesChannel: {
     excludeSuffixes: ["_link"],
@@ -169,7 +318,162 @@ export const BUILTIN_ENTITY_OVERRIDES: Record<string, EntityOverride> = {
       "created_at",
       "updated_at",
     ],
-    fieldOrdering: {},
+    fieldOrdering: {
+      name: 100,
+      description: 200,
+      is_disabled: 300,
+      created_at: 400,
+      updated_at: 500,
+    },
+    // is_disabled would infer as boolean; force the status renderer and route
+    // it through the sales_channel_status resolver.
+    fieldRenderModes: {
+      is_disabled: "status",
+    },
+    fieldMetadata: {
+      is_disabled: { resolver: "sales_channel_status" },
+    },
+  },
+  ReturnReason: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: ["label", "value", "description"],
+    fieldOrdering: {
+      label: 100,
+      value: 200,
+      description: 300,
+    },
+  },
+  RefundReason: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: ["label", "code", "description"],
+    fieldOrdering: {
+      label: 100,
+      code: 200,
+      description: 300,
+    },
+  },
+  ProductType: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: ["value", "created_at", "updated_at"],
+    fieldOrdering: {
+      value: 100,
+      created_at: 200,
+      updated_at: 300,
+    },
+  },
+  ProductTag: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: ["value", "created_at", "updated_at"],
+    fieldOrdering: {
+      value: 100,
+      created_at: 200,
+      updated_at: 300,
+    },
+  },
+  ShippingProfile: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: ["name", "type"],
+    fieldOrdering: {
+      name: 100,
+      type: 200,
+    },
+  },
+  ShippingOptionType: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: [
+      "label",
+      "code",
+      "description",
+      "created_at",
+      "updated_at",
+    ],
+    fieldOrdering: {
+      label: 100,
+      code: 200,
+      description: 300,
+      created_at: 400,
+      updated_at: 500,
+    },
+  },
+  ReservationItem: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: [
+      "inventory_item.sku",
+      "description",
+      "created_at",
+      "quantity",
+    ],
+    fieldOrdering: {
+      "inventory_item.sku": 100,
+      description: 200,
+      created_at: 300,
+      quantity: 400,
+    },
+  },
+  StockLocation: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: [
+      "name",
+      "location_address_display",
+      "shipping_fulfillment",
+      "pickup_fulfillment",
+      "location_sales_channels",
+    ],
+    fieldOrdering: {
+      name: 100,
+      location_address_display: 200,
+      shipping_fulfillment: 300,
+      pickup_fulfillment: 400,
+      location_sales_channels: 500,
+    },
+  },
+  ApiKey: {
+    excludeSuffixes: ["_link"],
+    excludePrefixes: ["raw_"],
+    excludeFields: [],
+    defaultVisibleFields: [
+      "title",
+      "redacted",
+      "type",
+      "revoked_at",
+      "last_used_at",
+      "created_at",
+    ],
+    fieldOrdering: {
+      title: 100,
+      redacted: 200,
+      type: 300,
+      revoked_at: 400,
+      last_used_at: 500,
+      created_at: 600,
+    },
+    // Token badge, type label, and active/revoked status all use dedicated
+    // renderers registered by the api key table.
+    fieldRenderModes: {
+      redacted: "api_key_token",
+      type: "api_key_type",
+      revoked_at: "status",
+    },
+    // revoked_at drives active/revoked via the api_key_status resolver.
+    fieldMetadata: {
+      revoked_at: { resolver: "api_key_status" },
+    },
   },
 }
 
@@ -198,10 +502,10 @@ export class EntityOverrideRegistry {
     if (existing) {
       // Merge overrides - new values take precedence
       this.overrides.set(entityName, {
-        excludeFields: [
+        excludeFields: deduplicate([
           ...(existing.excludeFields || []),
           ...(override.excludeFields || []),
-        ],
+        ]),
         excludeSuffixes: override.excludeSuffixes ?? existing.excludeSuffixes,
         excludePrefixes: override.excludePrefixes ?? existing.excludePrefixes,
         defaultVisibleFields:
@@ -214,18 +518,26 @@ export class EntityOverrideRegistry {
           ...(existing.fieldRenderModes || {}),
           ...(override.fieldRenderModes || {}),
         },
-        additionalTypes: [
+        additionalTypes: deduplicate([
           ...(existing.additionalTypes || []),
           ...(override.additionalTypes || []),
-        ],
-        nonFilterableFields: [
+        ]),
+        nonFilterableFields: deduplicate([
           ...(existing.nonFilterableFields || []),
           ...(override.nonFilterableFields || []),
-        ],
-        computedColumns: [
+        ]),
+        nonSortableFields: deduplicate([
+          ...(existing.nonSortableFields || []),
+          ...(override.nonSortableFields || []),
+        ]),
+        fieldMetadata: {
+          ...(existing.fieldMetadata || {}),
+          ...(override.fieldMetadata || {}),
+        },
+        computedColumns: deduplicate([
           ...(existing.computedColumns || []),
           ...(override.computedColumns || []),
-        ],
+        ]),
       })
     } else {
       this.overrides.set(entityName, override)
@@ -357,6 +669,19 @@ export function getFieldRenderModes(
 ): Record<string, RenderMode> {
   const resolvedOverride = override ?? getEntityOverride(entityName)
   return resolvedOverride?.fieldRenderModes || {}
+}
+
+/**
+ * Get the per-column metadata overrides for an entity.
+ * @param entityName - The entity name (used if override is not provided)
+ * @param override - Optional pre-resolved override to use instead of looking up by entity name
+ */
+export function getFieldMetadata(
+  entityName: string,
+  override?: EntityOverride
+): Record<string, Record<string, any>> {
+  const resolvedOverride = override ?? getEntityOverride(entityName)
+  return resolvedOverride?.fieldMetadata || {}
 }
 
 /**
