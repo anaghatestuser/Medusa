@@ -6,7 +6,6 @@ import {
   MathBN,
   MedusaError,
   Modules,
-  promiseAll,
 } from "@medusajs/framework/utils"
 import { StepResponse, createStep } from "@medusajs/framework/workflows-sdk"
 
@@ -42,6 +41,26 @@ export interface ConfirmVariantInventoryStepInput {
   }[]
 }
 
+type InventoryLevelAvailability = {
+  inventory_item_id: string
+  location_id: string
+  stocked_quantity?: BigNumberInput
+  reserved_quantity?: BigNumberInput
+  raw_stocked_quantity?: BigNumberInput
+  raw_reserved_quantity?: BigNumberInput
+}
+
+/**
+ * Mirrors the availability calculation in prepare-confirm-inventory-input and
+ * inventoryLevelRepository.getAvailableQuantity (raw fields preferred).
+ */
+function getLevelAvailableQuantity(level: InventoryLevelAvailability) {
+  return MathBN.sub(
+    level.raw_stocked_quantity ?? level.stocked_quantity ?? 0,
+    level.raw_reserved_quantity ?? level.reserved_quantity ?? 0
+  )
+}
+
 export const confirmInventoryStepId = "confirm-inventory-step"
 /**
  * This step validates that items in the cart have sufficient inventory quantity.
@@ -71,29 +90,55 @@ export const confirmInventoryStep = createStep(
       Modules.INVENTORY
     )
 
-    // TODO: Should be bulk
-    const promises = data.items.map(async (item) => {
-      if (item.allow_backorder) {
-        return true
+    const itemsToConfirm = data.items.filter((item) => !item.allow_backorder)
+
+    if (itemsToConfirm.length) {
+      const itemIds = itemsToConfirm.map((i) => i.inventory_item_id)
+
+      const inventoryLevels = await inventoryService.listInventoryLevels(
+        {
+          inventory_item_id: itemIds,
+        },
+        {
+          take: null,
+          select: [
+            "inventory_item_id",
+            "location_id",
+            "stocked_quantity",
+            "reserved_quantity",
+            "raw_stocked_quantity",
+            "raw_reserved_quantity",
+          ],
+        }
+      )
+
+      const levelMap = new Map<string, InventoryLevelAvailability[]>()
+      inventoryLevels.forEach((level) => {
+        const levels = levelMap.get(level.inventory_item_id) || []
+        levels.push(level)
+        levelMap.set(level.inventory_item_id, levels)
+      })
+
+      const hasCoverage = itemsToConfirm.every((item) => {
+        const levels = levelMap.get(item.inventory_item_id) || []
+        const availableQuantity = levels
+          .filter((level) => item.location_ids.includes(level.location_id))
+          .reduce(
+            (acc, level) => MathBN.add(acc, getLevelAvailableQuantity(level)),
+            MathBN.convert(0)
+          )
+
+        const itemQuantity = MathBN.mult(item.quantity, item.required_quantity)
+        return MathBN.gte(availableQuantity, itemQuantity)
+      })
+
+      if (!hasCoverage) {
+        throw new MedusaError(
+          MedusaError.Types.NOT_ALLOWED,
+          `Some variant does not have the required inventory`,
+          MedusaError.Codes.INSUFFICIENT_INVENTORY
+        )
       }
-
-      const itemQuantity = MathBN.mult(item.quantity, item.required_quantity)
-
-      return await inventoryService.confirmInventory(
-        item.inventory_item_id,
-        item.location_ids,
-        itemQuantity
-      )
-    })
-
-    const inventoryCoverage = await promiseAll(promises)
-
-    if (inventoryCoverage.some((hasCoverage) => !hasCoverage)) {
-      throw new MedusaError(
-        MedusaError.Types.NOT_ALLOWED,
-        `Some variant does not have the required inventory`,
-        MedusaError.Codes.INSUFFICIENT_INVENTORY
-      )
     }
 
     return new StepResponse(null)
