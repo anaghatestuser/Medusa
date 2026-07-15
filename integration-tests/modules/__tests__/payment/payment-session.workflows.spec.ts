@@ -8,7 +8,11 @@ import {
   IPaymentModuleService,
   IRegionModuleService,
 } from "@medusajs/types"
-import { ContainerRegistrationKeys, Modules } from "@medusajs/utils"
+import {
+  ContainerRegistrationKeys,
+  MedusaError,
+  Modules,
+} from "@medusajs/utils"
 
 jest.setTimeout(50000)
 
@@ -178,7 +182,10 @@ medusaIntegrationTestRunner({
           )
         })
 
-        it("should delete existing sessions when create payment sessions", async () => {
+        it("should not accumulate sessions when re-initializing for the same provider", async () => {
+          // Re-initializing reuses the existing unconfirmed session in place
+          // rather than deleting + recreating, so the collection never ends up
+          // with more than one session per provider.
           await createPaymentSessionsWorkflow(appContainer).run({
             input: {
               payment_collection_id: paymentCollection.id,
@@ -216,6 +223,260 @@ medusaIntegrationTestRunner({
               ],
             })
           )
+        })
+
+        it("should reuse an existing unconfirmed session instead of recreating it", async () => {
+          const { result: first } = await createPaymentSessionsWorkflow(
+            appContainer
+          ).run({
+            input: {
+              payment_collection_id: paymentCollection.id,
+              provider_id: "pp_system_default",
+              context: {},
+              data: {},
+            },
+          })
+
+          // Change the collection amount so we can assert the reused session is
+          // updated in place rather than recreated.
+          await paymentModule.updatePaymentCollections(paymentCollection.id, {
+            amount: 2000,
+          })
+
+          const { result: second } = await createPaymentSessionsWorkflow(
+            appContainer
+          ).run({
+            input: {
+              payment_collection_id: paymentCollection.id,
+              provider_id: "pp_system_default",
+              context: {},
+              data: {},
+            },
+          })
+
+          // Same session reused (same id) => same underlying provider payment,
+          // not a freshly created one.
+          expect(second.id).toEqual(first.id)
+
+          const {
+            data: [updatedPaymentCollection],
+          } = await query.graph({
+            entity: "payment_collection",
+            filters: { id: paymentCollection.id },
+            fields: [
+              "id",
+              "amount",
+              "payment_sessions.id",
+              "payment_sessions.amount",
+            ],
+          })
+
+          expect(updatedPaymentCollection.payment_sessions).toHaveLength(1)
+          expect(updatedPaymentCollection.payment_sessions[0]).toEqual(
+            expect.objectContaining({
+              id: first.id,
+              amount: 2000,
+            })
+          )
+        })
+
+        it("should create a new session (and delete the old one) when the provider changes", async () => {
+          const { result: first } = await createPaymentSessionsWorkflow(
+            appContainer
+          ).run({
+            input: {
+              payment_collection_id: paymentCollection.id,
+              provider_id: "pp_system_default",
+              context: {},
+              data: {},
+            },
+          })
+
+          const { result: second } = await createPaymentSessionsWorkflow(
+            appContainer
+          ).run({
+            input: {
+              payment_collection_id: paymentCollection.id,
+              provider_id: "pp_system_default_2",
+              context: {},
+              data: {},
+            },
+          })
+
+          // Different provider => can't reuse, a new session is created and the
+          // old one deleted.
+          expect(second.id).not.toEqual(first.id)
+          expect(second.provider_id).toEqual("pp_system_default_2")
+
+          const {
+            data: [updatedPaymentCollection],
+          } = await query.graph({
+            entity: "payment_collection",
+            filters: { id: paymentCollection.id },
+            fields: [
+              "id",
+              "payment_sessions.id",
+              "payment_sessions.provider_id",
+            ],
+          })
+
+          expect(updatedPaymentCollection.payment_sessions).toHaveLength(1)
+          expect(updatedPaymentCollection.payment_sessions[0]).toEqual(
+            expect.objectContaining({
+              id: second.id,
+              provider_id: "pp_system_default_2",
+            })
+          )
+        })
+
+        it("should fail (without deleting and recreating the session) when the in-place update fails for a stale provider payment", async () => {
+          const { result: first } = await createPaymentSessionsWorkflow(
+            appContainer
+          ).run({
+            input: {
+              payment_collection_id: paymentCollection.id,
+              provider_id: "pp_system_default",
+              context: {},
+              data: {},
+            },
+          })
+
+          // Simulate the provider payment having vanished out-of-band: the
+          // in-place update throws. The step does a single update operation and
+          // fails loudly rather than deleting the session and recreating it —
+          // recreating would mint a new provider payment, the exact
+          // proliferation this flow avoids. Callers that need to tolerate this
+          // recreate a session on the next initialisation.
+          const updateSpy = jest
+            .spyOn(paymentModule, "updatePaymentSession")
+            .mockRejectedValueOnce(new Error("No such payment_intent"))
+
+          const { errors } = await createPaymentSessionsWorkflow(
+            appContainer
+          ).run({
+            input: {
+              payment_collection_id: paymentCollection.id,
+              provider_id: "pp_system_default",
+              context: {},
+              data: {},
+            },
+            throwOnError: false,
+          })
+
+          expect(updateSpy).toHaveBeenCalled()
+          expect(errors).not.toEqual([])
+
+          // The original session is untouched: neither deleted nor replaced by a
+          // fresh one (which would mean a new provider payment).
+          const sessions = await paymentModule.listPaymentSessions({
+            payment_collection_id: paymentCollection.id,
+          })
+
+          expect(sessions).toHaveLength(1)
+          expect(sessions[0].id).toEqual(first.id)
+
+          updateSpy.mockRestore()
+        })
+
+        it("should fail (without deleting and recreating the session) when the reused session was deleted before it could be retrieved", async () => {
+          const { result: first } = await createPaymentSessionsWorkflow(
+            appContainer
+          ).run({
+            input: {
+              payment_collection_id: paymentCollection.id,
+              provider_id: "pp_system_default",
+              context: {},
+              data: {},
+            },
+          })
+
+          // Simulate the reusable session being deleted out-of-band between the
+          // caller resolving it (from the payment-collection query) and the
+          // update step retrieving it: retrieve throws NOT_FOUND. The step does
+          // a single update operation and fails loudly when the session no
+          // longer exists; callers that need to guard against this race should
+          // serialise the operations with a lock.
+          const retrieveSpy = jest
+            .spyOn(paymentModule, "retrievePaymentSession")
+            .mockRejectedValueOnce(
+              new MedusaError(
+                MedusaError.Types.NOT_FOUND,
+                `Payment session with id: ${first.id} was not found`
+              )
+            )
+
+          const { errors } = await createPaymentSessionsWorkflow(
+            appContainer
+          ).run({
+            input: {
+              payment_collection_id: paymentCollection.id,
+              provider_id: "pp_system_default",
+              context: {},
+              data: {},
+            },
+            throwOnError: false,
+          })
+
+          expect(retrieveSpy).toHaveBeenCalled()
+          expect(errors).not.toEqual([])
+
+          // The original session is left as-is — the failed run neither deleted
+          // it nor created a replacement.
+          const sessions = await paymentModule.listPaymentSessions({
+            payment_collection_id: paymentCollection.id,
+          })
+
+          expect(sessions).toHaveLength(1)
+          expect(sessions[0].id).toEqual(first.id)
+
+          retrieveSpy.mockRestore()
+        })
+
+        it("should fail (without deleting and recreating the session) when retrieving the reused session errors transiently", async () => {
+          const { result: first } = await createPaymentSessionsWorkflow(
+            appContainer
+          ).run({
+            input: {
+              payment_collection_id: paymentCollection.id,
+              provider_id: "pp_system_default",
+              context: {},
+              data: {},
+            },
+          })
+
+          // A transient error on retrieve must propagate and fail the step
+          // rather than deleting the still-existing session and recreating it —
+          // recreating would spawn a new provider payment, the exact
+          // proliferation this flow avoids.
+          const retrieveSpy = jest
+            .spyOn(paymentModule, "retrievePaymentSession")
+            .mockRejectedValueOnce(new Error("connection terminated unexpectedly"))
+
+          const { errors } = await createPaymentSessionsWorkflow(
+            appContainer
+          ).run({
+            input: {
+              payment_collection_id: paymentCollection.id,
+              provider_id: "pp_system_default",
+              context: {},
+              data: {},
+            },
+            throwOnError: false,
+          })
+
+          expect(retrieveSpy).toHaveBeenCalled()
+          expect(errors).not.toEqual([])
+
+          // The original session is untouched: neither deleted nor replaced by a
+          // fresh one (which would mean a new provider payment).
+          const sessions = await paymentModule.listPaymentSessions({
+            payment_collection_id: paymentCollection.id,
+          })
+
+          expect(sessions).toHaveLength(1)
+          expect(sessions[0].id).toEqual(first.id)
+
+          retrieveSpy.mockRestore()
         })
 
         describe("compensation", () => {
@@ -266,6 +527,70 @@ medusaIntegrationTestRunner({
             })
 
             expect(sessions).toHaveLength(0)
+          })
+
+          it("should revert the in-place amount update of a reused session if a subsequent step fails", async () => {
+            // Seed an unconfirmed session that the next run will reuse.
+            const { result: first } = await createPaymentSessionsWorkflow(
+              appContainer
+            ).run({
+              input: {
+                payment_collection_id: paymentCollection.id,
+                provider_id: "pp_system_default",
+                context: {},
+                data: {},
+              },
+            })
+
+            // Change the collection amount so the reuse path updates the
+            // session's amount in place (1000 -> 2000) before the failing step.
+            await paymentModule.updatePaymentCollections(paymentCollection.id, {
+              amount: 2000,
+            })
+
+            const workflow = createPaymentSessionsWorkflow(appContainer)
+
+            workflow.appendAction("throw", createPaymentSessionsWorkflowId, {
+              invoke: async function failStep() {
+                throw new Error(
+                  `Failed to do something after creating payment sessions`
+                )
+              },
+            })
+
+            const { errors } = await workflow.run({
+              input: {
+                payment_collection_id: paymentCollection.id,
+                provider_id: "pp_system_default",
+                context: {},
+                data: {},
+              },
+              throwOnError: false,
+            })
+
+            expect(errors).toEqual([
+              {
+                action: "throw",
+                handlerType: "invoke",
+                error: expect.objectContaining({
+                  message: `Failed to do something after creating payment sessions`,
+                }),
+              },
+            ])
+
+            // The reused session is kept (not deleted) and its amount is reverted
+            // to the pre-update value, so the provider payment is left as it was.
+            const sessions = await paymentModule.listPaymentSessions({
+              payment_collection_id: paymentCollection.id,
+            })
+
+            expect(sessions).toHaveLength(1)
+            expect(sessions[0]).toEqual(
+              expect.objectContaining({
+                id: first.id,
+                amount: 1000,
+              })
+            )
           })
 
           it("should not delete account holder if it exists before creating payment sessions", async () => {

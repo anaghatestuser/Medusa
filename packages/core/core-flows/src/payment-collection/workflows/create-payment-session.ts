@@ -3,19 +3,24 @@ import {
   CustomerDTO,
   PaymentSessionDTO,
 } from "@medusajs/framework/types"
-import { isPresent, Modules } from "@medusajs/framework/utils"
+import {
+  isPresent,
+  Modules,
+  PaymentSessionStatus,
+} from "@medusajs/framework/utils"
 import {
   createWorkflow,
-  parallelize,
   transform,
   when,
   WorkflowData,
   WorkflowResponse,
 } from "@medusajs/framework/workflows-sdk"
 import { createRemoteLinkStep, useRemoteQueryStep } from "../../common"
+import { acquireLockStep, releaseLockStep } from "../../locking"
 import {
   createPaymentAccountHolderStep,
   createPaymentSessionStep,
+  updatePaymentSessionStep,
 } from "../steps"
 import { deletePaymentSessionsWorkflow } from "./delete-payment-sessions"
 
@@ -75,6 +80,18 @@ export const createPaymentSessionsWorkflow = createWorkflow(
   (
     input: WorkflowData<CreatePaymentSessionsWorkflowInput>
   ): WorkflowResponse<PaymentSessionDTO> => {
+    // Serialise concurrent (re-)initialisations for the same payment collection.
+    // The flow reads the collection's sessions, resolves one as reusable, then
+    // updates it in place — a single fail-loud operation. Without the lock a
+    // concurrent run could delete that session in the window between the read
+    // and the in-place update, making the update step fail. Holding the lock on
+    // the calling workflow keeps the read-modify-write atomic.
+    acquireLockStep({
+      key: input.payment_collection_id,
+      timeout: 2,
+      ttl: 10,
+    })
+
     const paymentCollection = useRemoteQueryStep({
       entry_point: "payment_collection",
       fields: ["id", "amount", "currency_code", "payment_sessions.*"],
@@ -184,27 +201,88 @@ export const createPaymentSessionsWorkflow = createWorkflow(
       }
     )
 
-    const deletePaymentSessionInput = transform(
-      { paymentCollection },
-      (data) => {
-        return {
-          ids:
-            data.paymentCollection?.payment_sessions?.map((ps) => ps.id) || [],
-        }
+    // Reuse an existing unconfirmed session for the same provider/currency by
+    // updating its amount in place (keeping the same provider payment, e.g. the
+    // same Stripe PaymentIntent) instead of always deleting and recreating it.
+    // The reusable session is resolved BEFORE the delete so it can be excluded
+    // from deletion.
+    //
+    // Reusable = an unconfirmed session for the SAME provider and currency. A
+    // confirmed session's amount can't be changed, and a provider can't change a
+    // session's currency, so those must be recreated. Currency is compared
+    // case-insensitively to avoid silently falling through to a new session
+    // (and a new provider payment) on a casing mismatch.
+    const reusableSession = transform(
+      { paymentSessionInput, paymentCollection },
+      ({ paymentSessionInput, paymentCollection }) => {
+        const targetCurrency = (
+          paymentSessionInput.currency_code ?? ""
+        ).toLowerCase()
+
+        return (
+          (paymentCollection?.payment_sessions ?? []).find(
+            (s) =>
+              s.provider_id === paymentSessionInput.provider_id &&
+              (s.currency_code ?? "").toLowerCase() === targetCurrency &&
+              (s.status === PaymentSessionStatus.PENDING ||
+                s.status === PaymentSessionStatus.REQUIRES_MORE)
+          ) ?? null
+        )
       }
     )
 
-    // Note: We are deleting an existing active session before creating a new one
-    // for a payment collection as we don't support split payments at the moment.
-    // When we are ready to accept split payments, this along with other workflows
-    // need to be handled correctly
-    const [created] = parallelize(
-      createPaymentSessionStep(paymentSessionInput),
-      deletePaymentSessionsWorkflow.runAsStep({
-        input: deletePaymentSessionInput,
+    const updatedSession = when(
+      { reusableSession },
+      ({ reusableSession }) => !!reusableSession
+    ).then(() => {
+      return updatePaymentSessionStep({
+        id: reusableSession.id,
+        amount: paymentSessionInput.amount,
+        currency_code: paymentSessionInput.currency_code,
       })
+    })
+
+    // Create a fresh session only when there's no reusable one. When a reusable
+    // session exists the in-place update either succeeds or fails the workflow,
+    // so we never need to fall back to a fresh session here.
+    const createdSession = when(
+      { reusableSession },
+      ({ reusableSession }) => !reusableSession
+    ).then(() => {
+      return createPaymentSessionStep(paymentSessionInput)
+    })
+
+    // Exactly one outcome is defined: the created session (when there was no
+    // reuse), otherwise the in-place-updated session.
+    const session = transform(
+      { updatedSession, createdSession },
+      ({ updatedSession, createdSession }) =>
+        (createdSession || updatedSession) as PaymentSessionDTO
     )
 
-    return new WorkflowResponse(created)
+    // Note: We delete every OTHER existing session (we don't support split
+    // payments at the moment); the reused session, if any, is excluded so its
+    // provider payment survives. When we are ready to accept split payments,
+    // this along with other workflows need to be handled correctly.
+    const deletePaymentSessionInput = transform(
+      { paymentCollection, reusableSession },
+      ({ paymentCollection, reusableSession }) => {
+        const ids = (
+          paymentCollection?.payment_sessions?.map((ps) => ps.id) || []
+        ).filter((id) => id !== reusableSession?.id)
+
+        return { ids }
+      }
+    )
+
+    deletePaymentSessionsWorkflow.runAsStep({
+      input: deletePaymentSessionInput,
+    })
+
+    releaseLockStep({
+      key: input.payment_collection_id,
+    })
+
+    return new WorkflowResponse(session)
   }
 )
