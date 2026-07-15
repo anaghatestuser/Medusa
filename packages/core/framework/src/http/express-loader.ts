@@ -1,6 +1,7 @@
 import { MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { dynamicImport } from "@medusajs/utils"
+import compression from "compression"
 import createStore from "connect-redis"
 import cookieParser from "cookie-parser"
 import express, { Express, RequestHandler } from "express"
@@ -10,6 +11,7 @@ import morgan from "morgan"
 import path from "path"
 import { configManager } from "../config"
 import { MedusaRequest, MedusaResponse } from "./types"
+import { shouldCompressResponse, compressionOptions } from "./utils/http-compression"
 
 const NOISY_ENDPOINTS_CHUNKS = ["@fs", "@id", "@vite", "@react", "node_modules"]
 
@@ -34,6 +36,20 @@ export function resolveSessionCookieSecurity({
     return { sameSite: "lax", secure: true }
   }
   return { sameSite: false, secure: false }
+}
+
+/**
+ * Registers the compression middleware on the Express app when enabled in config.
+ * Extracted as a separate function so it can be unit-tested independently.
+ */
+export function registerCompressionIfEnabled(
+  app: Express,
+  configModule: { projectConfig: { http?: { compression?: any } } }
+) {
+  const { enabled, ...rest } = compressionOptions(configModule.projectConfig)
+  if (enabled) {
+    app.use(compression({ ...rest, filter: shouldCompressResponse }))
+  }
 }
 
 export async function expressLoader({
@@ -171,6 +187,9 @@ export async function expressLoader({
   app.use(loggingMiddleware)
   app.use(cookieParser())
   app.use(session(sessionOpts))
+
+  // Wire compression middleware when enabled in config
+  registerCompressionIfEnabled(app, configModule)
 
   // Currently we don't allow configuration of static files, but this can be revisited as needed.
   app.use("/static", express.static(path.join(baseDir, "static")))
